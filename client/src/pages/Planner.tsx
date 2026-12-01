@@ -1610,7 +1610,7 @@ export default function Planner() {
   // View mode
   const [viewMode, setViewMode] = useState<"week" | "month" | "year">("week");
   const [timelineMode, setTimelineMode] = useState<
-    "resources" | "combined" | "projects"
+    "resources" | "combined" | "projects" | "matrix"
   >("combined");
   const [showWeekends, setShowWeekends] = useState(false);
 
@@ -2281,6 +2281,47 @@ export default function Planner() {
     filteredAllocations,
   ]);
 
+  const [matrixSelection, setMatrixSelection] = useState<Allocation[] | null>(
+    null
+  );
+  const matrixModule = (front: string) =>
+    ["PP", "PM", "QM"].includes(front) ? "PP/PM/QM" : front;
+  const matrixFronts = Array.from(
+    new Set([
+      "SD",
+      "MM",
+      "FI",
+      "CO",
+      "PP/PM/QM",
+      ...FRONTS.map(matrixModule),
+      ...filteredAllocations.map(allocation => matrixModule(allocation.front)),
+    ])
+  ).filter(
+    front =>
+      filterFronts.length === 0 ||
+      filterFronts.some(selected => matrixModule(selected) === front)
+  );
+  const matrixResourceIds = new Set(
+    filteredResources.map(resource => resource.id)
+  );
+  const matrixCells = new Map<string, Map<string, Allocation[]>>();
+  for (const allocation of filteredAllocations) {
+    if (!matrixResourceIds.has(allocation.resourceId)) continue;
+    const start = parseISO(allocation.startDate);
+    const end = parseISO(allocation.endDate);
+    if (!visiblePlannerDays.some(day => day >= start && day <= end)) continue;
+    const key = JSON.stringify([
+      allocation.projectId,
+      matrixModule(allocation.front),
+    ]);
+    const cell = matrixCells.get(key) || new Map<string, Allocation[]>();
+    cell.set(allocation.resourceId, [
+      ...(cell.get(allocation.resourceId) || []),
+      allocation,
+    ]);
+    matrixCells.set(key, cell);
+  }
+
   const showProjectTimeline =
     timelineMode === "combined" || timelineMode === "projects";
   const showResourceTimeline =
@@ -2891,11 +2932,13 @@ export default function Planner() {
         <div className="min-w-0">
           <h1 className="text-xl font-bold sm:text-2xl">Planner de Alocação</h1>
           <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-            {viewMode === "week"
-              ? "Arraste cards para mover, use as bordas para redimensionar"
-              : viewMode === "month"
-                ? "Arraste barras para mover, use as bordas para redimensionar"
-                : "Clique em um mês para ver detalhes"}
+            {timelineMode === "matrix"
+              ? "Consulte a alocação por projeto e módulo no período selecionado"
+              : viewMode === "week"
+                ? "Arraste cards para mover, use as bordas para redimensionar"
+                : viewMode === "month"
+                  ? "Arraste barras para mover, use as bordas para redimensionar"
+                  : "Clique em um mês para ver detalhes"}
           </p>
         </div>
         <div
@@ -3266,7 +3309,7 @@ export default function Planner() {
               </Button>
             </div>
 
-            <div className="grid w-full grid-cols-3 overflow-hidden rounded-md border sm:inline-flex sm:w-auto">
+            <div className="grid w-full grid-cols-2 sm:grid-cols-4 overflow-hidden rounded-md border sm:inline-flex sm:w-auto">
               <Button
                 variant={timelineMode === "resources" ? "default" : "ghost"}
                 size="sm"
@@ -3291,6 +3334,15 @@ export default function Planner() {
               >
                 Projetos
               </Button>
+              <Button
+                variant={timelineMode === "matrix" ? "default" : "ghost"}
+                size="sm"
+                className="h-8 rounded-none px-2 text-xs"
+                onClick={() => setTimelineMode("matrix")}
+                aria-pressed={timelineMode === "matrix"}
+              >
+                Projeto × Módulo
+              </Button>
             </div>
 
             {/* Period navigation */}
@@ -3299,6 +3351,7 @@ export default function Planner() {
                 variant="outline"
                 size="icon"
                 className="h-8 w-8"
+                aria-label="Período anterior"
                 onClick={handlePrev}
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -3310,6 +3363,7 @@ export default function Planner() {
                 variant="outline"
                 size="icon"
                 className="h-8 w-8"
+                aria-label="Próximo período"
                 onClick={handleNext}
               >
                 <ChevronRight className="h-4 w-4" />
@@ -3464,7 +3518,101 @@ export default function Planner() {
       {/* Gantt Grid */}
       <Card className="max-w-full overflow-hidden">
         <CardContent className="max-w-full overflow-hidden p-0">
-          {viewMode === "week" ? (
+          {timelineMode === "matrix" ? (
+            <div className="w-full overflow-x-auto">
+              <div className="px-4 py-3 text-sm text-muted-foreground">
+                Profissionais alocados por projeto e módulo no período
+                selecionado. Clique em um nome para consultar as alocações. “—”
+                indica nenhuma alocação nos filtros atuais.
+              </div>
+              <table className="w-full border-collapse text-sm">
+                <caption className="sr-only">
+                  Alocação por projeto e módulo
+                </caption>
+                <thead>
+                  <tr className="bg-muted/50">
+                    <th
+                      scope="col"
+                      className="sticky left-0 z-10 min-w-[200px] border p-3 text-left bg-muted"
+                    >
+                      Projetos
+                    </th>
+                    {matrixFronts.map(front => (
+                      <th
+                        key={front}
+                        scope="col"
+                        className="min-w-[160px] border p-3 text-left"
+                      >
+                        {front}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...filteredTimelineProjects]
+                    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+                    .map(project => (
+                      <tr key={project.id}>
+                        <th
+                          scope="row"
+                          className="sticky left-0 z-10 border bg-background p-3 text-left font-medium"
+                        >
+                          {project.name}
+                        </th>
+                        {matrixFronts.map(front => {
+                          const entries = Array.from(
+                            matrixCells
+                              .get(JSON.stringify([project.id, front]))
+                              ?.entries() || []
+                          ).sort(([a], [b]) =>
+                            (
+                              resources.find(r => r.id === a)?.name || ""
+                            ).localeCompare(
+                              resources.find(r => r.id === b)?.name || "",
+                              "pt-BR"
+                            )
+                          );
+                          return (
+                            <td key={front} className="border p-3 align-top">
+                              {entries.length ? (
+                                <div className="flex flex-col items-start gap-2">
+                                  {entries.map(([resourceId, allocations]) => (
+                                    <button
+                                      key={resourceId}
+                                      type="button"
+                                      className="rounded bg-primary/10 px-2 py-1 text-left text-primary hover:bg-primary/20 focus-visible:outline focus-visible:outline-2"
+                                      onClick={() =>
+                                        setMatrixSelection(allocations)
+                                      }
+                                    >
+                                      {resources.find(r => r.id === resourceId)
+                                        ?.name || "Profissional não encontrado"}
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  {filteredTimelineProjects.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={matrixFronts.length + 1}
+                        className="p-8 text-center text-muted-foreground"
+                      >
+                        Nenhum projeto encontrado no período e filtros
+                        selecionados.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : viewMode === "week" ? (
             /* ===== WEEKLY VIEW ===== */
             <DndContext
               sensors={sensors}
@@ -3796,8 +3944,65 @@ export default function Planner() {
         </CardContent>
       </Card>
 
+      <Dialog
+        open={matrixSelection !== null}
+        onOpenChange={open => {
+          if (!open) setMatrixSelection(null);
+        }}
+      >
+        <DialogContent className="max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Detalhes da alocação</DialogTitle>
+          </DialogHeader>
+          {matrixSelection?.map(allocation => (
+            <div
+              key={allocation.id}
+              className="space-y-2 rounded-md border p-3 text-sm"
+            >
+              <p className="font-semibold">
+                {resources.find(r => r.id === allocation.resourceId)?.name}
+              </p>
+              <p>
+                {projects.find(p => p.id === allocation.projectId)?.name} ·{" "}
+                {allocation.front}
+              </p>
+              <p>
+                {formatDisplayDate(allocation.startDate)} a{" "}
+                {formatDisplayDate(allocation.endDate)}
+              </p>
+              <p>
+                {allocation.hoursPerDay} h/dia · {allocation.status} ·{" "}
+                {allocation.allocationType}
+              </p>
+              {allocation.notes && (
+                <p className="whitespace-pre-wrap text-muted-foreground">
+                  {allocation.notes}
+                </p>
+              )}
+              {canEdit && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setMatrixSelection(null);
+                    openEditModal(allocation);
+                  }}
+                >
+                  Editar alocação
+                </Button>
+              )}
+            </div>
+          ))}
+        </DialogContent>
+      </Dialog>
+
       {/* Legend */}
-      <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
+      <div
+        className={
+          timelineMode === "matrix"
+            ? "hidden"
+            : "flex flex-wrap gap-4 text-xs text-muted-foreground"
+        }
+      >
         <div className="flex items-center gap-1.5">
           <div className="w-3 h-3 rounded bg-green-50 border border-green-200" />{" "}
           Disponível
